@@ -39,7 +39,7 @@ export default function AdminGrowthPage() {
           hint={
             d.revenueGrowth === null
               ? "No prior period"
-              : ${d.revenueGrowth >= 0 ? "▲" : "▼"}  vs previous 30d
+              : ${d.revenueGrowth >= 0 ? "+" : "-"}  vs previous 30d
           }
         />
         <Stat label="Businesses" value={fmtNum(d.smeCount)} />
