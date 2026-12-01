@@ -47,6 +47,11 @@ build.err.txt
 .vercel
 *.tsbuildinfo
 coverage/
+
+# Platform auth login temporary file — never commit
+apps/platform/app/api/auth/login/Untitled-1.txt
+
+# Admin auth login temporary file — never commit
 apps/admin/src/app/api/auth/login/Untitled-1.txt
 investor-deck.html
 investor-deck.pdf
