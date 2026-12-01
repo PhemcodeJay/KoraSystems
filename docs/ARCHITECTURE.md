@@ -44,9 +44,32 @@
 
 ---
 
-## 6. Recommended Architecture Improvements
+# KoraSystems Architecture
 
-### 6.1 Add Request Middleware
+## Repository Overview
+
+### Monorepo Structure
+- **Package Manager**: pnpm 9.15.9
+- **Build Tool**: Turborepo 2.11.4
+- **Node.js**: ">=20"
+- **Framework**: Next.js 14 with React 18
+- **Language**: TypeScript
+- **Database**: PostgreSQL with Prisma ORM 6
+- **Schema**: `kora` schema in PostgreSQL
+
+### Workspace Packages
+1. `@kora/platform` — root workspace configuration, scripts
+2. `@kora/admin` — apps/admin Next.js application (full UI and API)
+3. `@kora/database` — Prisma schema, migrations, generated client
+4. `@kora/auth` — Supabase auth, sessions, guards, password, entitlements
+5. `@kora/brand` — Brand constants, product names
+6. `@kora/disbursement` — Loan disbursement provider gate
+7. `@kora/ledger` — Double-entry posting helpers
+
+### Primary Entry Point
+- `apps/admin` — Next.js 14 application serving all platform surfaces
+- SwiftPOS, SalesPilot, Neobank, SME dashboard, supplier, customer, and admin console are routes on this single app
+- Single origin for all products = one origin, one set of credentials, one authentication flow
 ```typescript
 // Example: global error handler, rate limiting, correlation IDs
 import { NextResponse } from 'next/server';

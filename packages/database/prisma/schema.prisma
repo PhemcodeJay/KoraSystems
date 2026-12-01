@@ -516,8 +516,8 @@ model Product {
   supplier          Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   name              String
   description       String?
-  sku               String    @unique
-  barcode           String?   @unique
+  sku               String
+  barcode           String?
   category          String?
   productType       String    @default("PRODUCT") @map("product_type")
   price             Decimal   @db.Decimal(14, 2)
@@ -528,7 +528,7 @@ model Product {
   imageUrl          String?   @map("image_url")
   isActive          Boolean   @default(true) @map("is_active")
   // Local mirror id from the offline POS Dexie store
-  clientId          String?   @unique @map("client_id")
+  clientId          String? @map("client_id")
 
   saleItems    SaleItem[]
   orderItems   OrderItem[]
@@ -539,8 +539,11 @@ model Product {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([smeId, isActive])
+  @@unique([smeId, sku])
+  @@unique([smeId, barcode])
   @@index([barcode])
   @@index([sku])
+  @@unique([smeId, clientId])
   @@map("products")
   @@schema("kora")
 }
@@ -558,12 +561,12 @@ model Sale {
   totalAmount   Decimal       @map("total_amount") @db.Decimal(14, 2)
   costTotal     Decimal?      @map("cost_total") @db.Decimal(14, 2)
   paymentMethod PaymentMethod @map("payment_method")
-  paymentStatus PaymentStatus @default(COMPLETED) @map("payment_status")
+  paymentStatus PaymentStatus @default(PENDING) @map("payment_status")
   // Commission the platform takes (e.g. KES 5 SME fee)
   platformFee   Decimal       @default(0) @map("platform_fee") @db.Decimal(14, 2)
   mpesaReceipt  String?       @map("mpesa_receipt")
   // Idempotency key from the offline POS so replayed syncs never double-post
-  clientId      String?       @unique @map("client_id")
+  clientId      String? @map("client_id")
   notes         String?
   // True when the row was written with no real money movement
   simulated     Boolean       @default(false)
@@ -581,6 +584,7 @@ model Sale {
   @@index([smeId, soldAt])
   @@index([smeId])
   @@index([customerId])
+  @@unique([smeId, clientId])
   @@map("sales")
   @@schema("kora")
 }
