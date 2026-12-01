@@ -5,7 +5,7 @@ services:
     plan: free
     rootDir: .
     buildCommand: pnpm install --prod=false && pnpm build
-    startCommand: pnpm --filter @kora/admin start
+    startCommand: pnpm --filter @kora/platform start
     preDeployCommand: pnpm --filter @kora/database migrate:deploy
     envVars:
       - key: NODE_VERSION

@@ -1,5 +1,5 @@
 {
-  "name": "@kora/admin",
+  "name": "@kora/platform",
   "version": "0.1.0",
   "private": true,
   "scripts": {

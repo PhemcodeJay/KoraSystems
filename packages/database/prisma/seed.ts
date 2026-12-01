@@ -51,7 +51,9 @@ import {
 
 const prisma = new PrismaClient();
 
-const DEMO_PASSWORD = "Demo@1234";
+const DEMO_PASSWORD = process.env.NODE_ENV !== "production"
+  ? "Demo@1234"
+  : undefined;
 const DAYS_OF_HISTORY = 365;
 const PLATFORM_FEE = 5; // KES per SME sale
 const SUBSCRIPTION_AMOUNT = 2500; // KES monthly

@@ -7,3 +7,4 @@ export * from "./entitlements";
 export * from "./tenant-billing";
 export * from "./tenant-lifecycle";
 export * from "./tenant-usage";
+export * from "./config-validator";
