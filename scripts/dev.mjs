@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const app = join(root, "apps", "admin");
+const app = join(root, "apps", "platform");
 const nextBin = join(app, "node_modules", "next", "dist", "bin", "next");
 
 if (!existsSync(nextBin)) {
