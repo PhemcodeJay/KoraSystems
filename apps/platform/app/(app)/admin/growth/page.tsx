@@ -1,139 +1,111 @@
-﻿import { getOverview, getRevenueSeries, fmtKES, fmtNum, fmtPct } from "@/lib/queries";
-import { Card, Stat } from "@/components/ui";
+﻿import { redirect } from "next/navigation";
 import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-} from "recharts";
+  assertStatus,
+  assertTier,
+  getSessionUser,
+  statusGrantsAccess,
+} from "@kora/auth";
+import { prisma } from "@kora/database";
+import { aiConfigured } from "@kora/ai";
+import { GrowthAgent, type LeadDTO } from "@/components/growth/growth-agent";
+
+export const dynamic = "force-dynamic";
 
 /**
- * Admin growth console.
+ * The sales-agent workspace: pipeline, sourcing, drafts and sending.
  *
- * Shows how the platform is growing and making money: revenue trends,
- * user acquisition by role, and the revenue mix that drives the business.
+ * Leads render on the server so first paint needs no client fetch, and every
+ * Date is converted to an ISO string here — RSC props must be plain JSON,
+ * which is also the shape the API routes return, so the client component
+ * treats server and fetched leads identically.
+ *
+ * Role gate mirrors the nav (SME + ADMIN); ownership is applied in the query
+ * itself — an ADMIN sees every lead, anyone else only their own.
  */
-export default function AdminGrowthPage() {
-  const d = getOverview();
-  const series = getRevenueSeries(30);
+export default async function GrowthPage() {
+  const user = await getSessionUser();
+  if (!user) redirect("/login");
+  if (user.role !== "SME" && user.role !== "ADMIN") redirect("/home");
+
+  const isAdmin = user.role === "ADMIN";
+
+  const [profile, raw] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: user.id },
+      select: {
+        fullName: true,
+        sme: { select: { businessName: true } },
+      },
+    }),
+    prisma.lead.findMany({
+      where: isAdmin ? {} : { ownerUserId: user.id },
+      include: { emails: { orderBy: { createdAt: "desc" } } },
+      orderBy: { updatedAt: "desc" },
+      take: 200,
+    }),
+  ]);
+
+  const leads: LeadDTO[] = raw.map((l) => ({
+    id: l.id,
+    company: l.company,
+    contactName: l.contactName,
+    role: l.role,
+    email: l.email,
+    phone: l.phone,
+    city: l.city,
+    country: l.country,
+    source: l.source,
+    status: l.status,
+    score: l.score,
+    scoreReason: l.scoreReason,
+    notes: l.notes,
+    verified: l.verified,
+    lastEmailedAt: l.lastEmailedAt?.toISOString() ?? null,
+    createdAt: l.createdAt.toISOString(),
+    updatedAt: l.updatedAt.toISOString(),
+    emails: l.emails.map((e) => ({
+      id: e.id,
+      subject: e.subject,
+      body: e.body,
+      status: e.status,
+      provider: e.provider,
+      messageId: e.messageId,
+      error: e.error,
+      sentAt: e.sentAt?.toISOString() ?? null,
+      createdAt: e.createdAt.toISOString(),
+    })),
+  }));
+
+  // Same gate the API enforces, resolved once here so the source panel can
+  // render an upgrade prompt instead of a button that 403s.
+  const tier = assertTier(user.planTier);
+  const status = assertStatus(user.planStatus);
+  const canSource =
+    isAdmin || (statusGrantsAccess(status) && tier !== null && tier !== "FREE");
+
+  const tierName =
+    tier === "STANDARD" ? "Growth" : tier === "METAL" ? "Enterprise" : "Starter";
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold text-ink-900">Growth</h1>
-        <p className="mt-0.5 text-sm text-ink-500">
-          Platform growth and revenue trends
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink-900">
+          Sales agent
+        </h1>
+        <p className="mt-1 text-sm text-ink-500">
+          Source prospects, score the pipeline, draft outreach — and send when
+          you are happy with it.
         </p>
-      </div>
+      </header>
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-4">
-        <Stat
-          label="Revenue (30d)"
-          value={fmtKES(d.revenue30)}
-          tone="brand"
-          hint={
-            d.revenueGrowth === null
-              ? "No prior period"
-              : ${d.revenueGrowth >= 0 ? "+" : "-"}  vs previous 30d
-          }
-        />
-        <Stat label="Businesses" value={fmtNum(d.smeCount)} />
-        <Stat label="Customers" value={fmtNum(d.customerCount)} />
-        <Stat label="Suppliers" value={fmtNum(d.supplierCount)} />
-      </div>
-
-      <Card>
-        <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
-          <div>
-            <h2 className="text-sm font-semibold text-ink-900">Revenue trend (30 days)</h2>
-            <p className="mt-0.5 text-xs text-ink-500">
-              Daily sales revenue from completed transactions
-            </p>
-          </div>
-        </div>
-        <div className="p-5">
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={series}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="label" />
-              <YAxis />
-              <Tooltip />
-              <Line
-                type="monotone"
-                dataKey="revenue"
-                stroke="#059669"
-                strokeWidth={2}
-                dot={{ fill: "#059669" }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </Card>
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card>
-          <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ink-900">User growth by role</h2>
-              <p className="mt-0.5 text-xs text-ink-500">
-                Active accounts by role on the platform
-              </p>
-            </div>
-          </div>
-          <div className="p-5">
-            <BarChart width={400} height={200} data={[
-              { name: "SMEs", value: d.smeCount },
-              { name: "Customers", value: d.customerCount },
-              { name: "Suppliers", value: d.supplierCount },
-            ]}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} />
-              <XAxis dataKey="name" />
-              <YAxis />
-              <Tooltip />
-              <Bar dataKey="value" fill="#059669" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ink-900">Outstanding credit</h2>
-              <p className="mt-0.5 text-xs text-ink-500">
-                Loan principal not yet repaid
-              </p>
-            </div>
-          </div>
-          <div className="p-5">
-            <Stat label="Outstanding" value={fmtKES(d.outstanding)} tone="danger" />
-            <Stat
-              label="Repayment rate"
-              value={fmtPct(d.repaymentRate)}
-              hint={d.repaymentRate >= 0.8 ? "Healthy" : "Needs attention"}
-            />
-          </div>
-        </Card>
-
-        <Card>
-          <div className="flex items-start justify-between gap-4 border-b border-ink-200 px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ink-900">Credit desk</h2>
-              <p className="mt-0.5 text-xs text-ink-500">
-                Loan applications awaiting your review
-              </p>
-            </div>
-          </div>
-          <div className="p-5">
-            <Stat label="Pending review" value={fmtNum(d.pendingLoans.length)} tone="warning" />
-            <Stat label="Total loans" value={fmtNum(d.loanCount)} />
-          </div>
-        </Card>
-      </div>
+      <GrowthAgent
+        initialLeads={leads}
+        canSource={canSource}
+        aiReady={aiConfigured()}
+        tierName={tierName}
+        senderName={profile?.fullName || user.fullName}
+        businessName={profile?.sme?.businessName || ""}
+      />
     </div>
   );
 }
