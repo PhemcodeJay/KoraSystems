@@ -126,13 +126,19 @@ export async function recordSale(sale: {
 
   if (!online) {
     const id = await enqueuePendingSale(pending);
-    return { synced: false, error: "Queued for sync when connection returns" };
+    // CRITICAL: An offline sale is NEVER a confirmed payment.
+    // The queue entry is marked unsynced; the UI must display "pending" 
+    // and must NOT show the sale as completed or deliver goods based on it.
+    return { synced: false, error: "Queued for sync when connection returns. Do not finalize this transaction as a confirmed payment." };
   }
 
   try {
-    const response = await apiFetch(api.sale.path, {
+    const response = await apiFetch(api.posSale.path, {
       method: "POST",
-      body: { items: sale.items, paymentMethod: sale.paymentMethod },
+      body: {
+        items: sale.items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+        paymentMethod: sale.paymentMethod,
+      },
     });
     const payload = await response.json();
     const reference = payload?.data?.reference ?? payload?.reference;

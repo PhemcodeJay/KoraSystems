@@ -5,43 +5,40 @@ import { prisma } from "@kora/database";
  * GET /api/ledger/reconcile
  *
  * Returns a summary of all ledger postings for the current period,
- * grouped by type, with totals to help operators verify double‑entry
- * correctness before going live.
+ * grouped by type, with per-account net balances to help operators verify
+ * double-entry correctness before going live.
  *
  * Response:
  * {
  *   period: string,
  *   postings: { type: string; count: number; totalAmount: number }[],
- *   balances: { asset: string; net: number }[],
+ *   balances: { accountCode: string; debit: number; credit: number; balance: number }[],
  * }
  */
 export async function GET() {
   try {
-    // Pull the last 30 days of postings; adjust filter as needed.
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-    const postings = await prisma.ledgerPosting.findMany({
+    const transactions = await prisma.transaction.findMany({
       where: {
-        createdAt: {
-          gte: thirtyDaysAgo,
-        },
+        createdAt: { gte: thirtyDaysAgo },
       },
       orderBy: { createdAt: "desc" },
     });
 
     // Group by type (e.g., "sale", "refund", "adjustment")
-    const grouped = postings.reduce<{
+    const grouped = transactions.reduce<{
       postings: Record<string, number>;
       totalAmount: number;
       totalAmountByType: Record<string, number>;
     }>(
-      (acc, p: { type: string; amount: number | null }) => {
-        const type = p.type; // assuming type field on the model
+      (acc, t) => {
+        const type = t.type;
         acc.postings[type] = (acc.postings[type] ?? 0) + 1;
-        acc.totalAmountByType = acc.totalAmountByType ?? {};
-        acc.totalAmountByType[type] = (acc.totalAmountByType[type] ?? 0) + (p.amount ?? 0);
-        acc.totalAmount += p.amount ?? 0;
+        acc.totalAmountByType[type] =
+          (acc.totalAmountByType[type] ?? 0) + Number(t.amount);
+        acc.totalAmount += Number(t.amount);
         return acc;
       },
       { postings: {}, totalAmount: 0, totalAmountByType: {} }
@@ -55,23 +52,31 @@ export async function GET() {
       })
     );
 
-    // Compute net balances per asset (simple sum of debits minus credits)
-    // This assumes each posting has `asset`, `debit`, `credit` fields.
-    const assetPostings = await prisma.$queryRaw<
-      { asset: string; debit: number; credit: number }[]
-    >`
-      SELECT asset,
-             SUM(COALESCE(debit, 0)) AS debit,
-             SUM(COALESCE(credit, 0)) AS credit
-      FROM LedgerPosting
-      WHERE createdAt >= ${thirtyDaysAgo}
-      GROUP BY asset;
-    `;
+    // Net balance per account code from ledger entries in the period
+    const entries = await prisma.ledgerEntry.findMany({
+      where: {
+        transaction: { createdAt: { gte: thirtyDaysAgo } },
+      },
+      select: { accountCode: true, direction: true, amount: true },
+    });
 
-    const balances = assetPostings.map((row: { asset: string; debit: number; credit: number }) => ({
-      asset: row.asset,
-      net: (row.debit ?? 0) - (row.credit ?? 0),
-    }));
+    const byAccount = new Map<string, { debit: number; credit: number }>();
+    for (const e of entries) {
+      const cur = byAccount.get(e.accountCode) ?? { debit: 0, credit: 0 };
+      const amt = Number(e.amount);
+      if (e.direction === "DEBIT") cur.debit += amt;
+      else cur.credit += amt;
+      byAccount.set(e.accountCode, cur);
+    }
+
+    const balances = Array.from(byAccount.entries()).map(
+      ([accountCode, v]) => ({
+        accountCode,
+        debit: v.debit,
+        credit: v.credit,
+        balance: v.debit - v.credit,
+      })
+    );
 
     return NextResponse.json({
       period: "last-30-days",

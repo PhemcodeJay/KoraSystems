@@ -201,6 +201,36 @@ export type Entitlements = {
   locked: readonly AppKey[];
   /** The cheapest tier that would unlock `app`, for the upgrade prompt. */
   requiredTierFor: (app: AppKey) => TierDefinition | null;
+  /** Subscription identifier, for billing and audit trails. */
+  subscriptionId?: string;
+  /** Plan start date, for trial and billing cycle tracking. */
+  planStartDate?: Date;
+  /** Date when trial ends (if applicable). */
+  trialEndsAt?: Date;
+  /** Number of successful payments recorded for this subscription. */
+  paymentCount: number;
+  /** Total amount paid across all payments (in the tier's base currency). */
+  totalAmountPaid: number;
+  /** The most recent payment date, or null. */
+  lastPaymentDate?: Date;
+  /** The status of the most recent payment. */
+  lastPaymentStatus?: string;
+  /** Identifier of the business/tenant this subscription belongs to. */
+  businessId: string;
+};
+
+/** Additional subscription metadata stored alongside entitlements. */
+export type SubscriptionMeta = {
+  /** Human-readable description of the plan. */
+  description: string;
+  /** Whether the plan includes a trial period. */
+  hasTrial: boolean;
+  /** Number of days in the trial period. */
+  trialDays: number;
+  /** Whether the subscription is configured for yearly billing. */
+  isYearly: boolean;
+  /** Currency for all monetary amounts (KES by default). */
+  currency: string;
 };
 
 /**
@@ -218,6 +248,8 @@ export function resolveEntitlements(input: {
   tier?: Tier | null;
   status?: SubStatus | null;
   roles?: readonly GrantableRole[];
+  subscriptionId?: string;
+  businessId?: string;
 }): Entitlements {
   const tier = input.tier ?? null;
   const status = input.status ?? null;
@@ -234,6 +266,9 @@ export function resolveEntitlements(input: {
     locked: APP_KEYS.filter((a) => !entitled.includes(a)),
     requiredTierFor: (app: AppKey) =>
       TIER_ORDER.map((t) => TIERS[t]).find((t) => t.apps.includes(app)) ?? null,
+    // Inject subscription metadata from the input
+    subscriptionId: input.subscriptionId ?? undefined,
+    businessId: input.businessId ?? undefined,
   };
 }
 
@@ -284,9 +319,119 @@ export function assertCycle(value: unknown): BillingCycle | null {
     : null;
 }
 
-/** Price for a tier on a cycle. Yearly = 10× monthly (2 months free). */
-export function priceForCycle(tier: Tier, cycle: BillingCycle): number {
+/** Record a payment against a subscription and update its status. */
+export function recordPayment(input: {
+  tier: Tier;
+  status: SubStatus;
+  amount: number;
+  subscriptionId: string;
+  businessId: string;
+  paymentMethod?: string;
+  transactionReference?: string;
+}): {
+  newTier: Tier;
+  newStatus: SubStatus;
+  updatedEntitlements: Entitlements;
+  isGracePeriod: boolean;
+  isSuspended: boolean;
+} {
+  const tier = input.tier;
+  const status = input.status;
   const def = TIERS[tier];
-  return cycle === "YEARLY" ? def.yearlyPrice : def.price;
+
+  // Determine the new status based on payment and current state
+  let newStatus: SubStatus;
+  let newTier: Tier = tier;
+  let isGracePeriod = false;
+  let isSuspended = false;
+
+  // PAST_DUE is a grace period: the account keeps working while billing is chased.
+  if (status === "PAST_DUE") {
+    // If a payment is received, move to ACTIVE
+    newStatus = "ACTIVE";
+    isGracePeriod = true;
+  } else if (status === "ACTIVE") {
+    // Account stays ACTIVE with successful payment
+    newStatus = "ACTIVE";
+  } else if (status === "TRIALING") {
+    // Trial period - payment could upgrade to paid tier
+    newStatus = "ACTIVE"; // Simplified: trial success upgrades to first paid tier
+    newTier = "STANDARD"; // Upgrade from trial to STANDARD
+  } else if (status === "CANCELLED" || status === "EXPIRED") {
+    // Revoked/expired subscriptions don't automatically reactivate
+    newStatus = status;
+    newTier = tier;
+  } else {
+    // Unknown status, keep as-is
+    newStatus = status;
+    newTier = tier;
+  }
+
+  // Build updated entitlements
+  const updatedEntitlements: Entitlements = {
+    tier: newTier,
+    status: newStatus,
+    active: newStatus === "ACTIVE" || newStatus === "PAST_DUE" || newStatus === "TRIALING",
+    apps: newStatus === "ACTIVE" ? appsForTier(newTier) : [],
+    appsEntitled: appsForTier(newTier),
+    roles: newStatus === "ACTIVE" ? rolesForTier(newTier) : [],
+    locked: APP_KEYS.filter((a) => !appsForTier(newTier).includes(a)),
+    requiredTierFor: (app: AppKey) =>
+      TIER_ORDER.map((t) => TIERS[t]).find((t) => t.apps.includes(app)) ?? null,
+    subscriptionId: input.subscriptionId,
+    businessId: input.businessId,
+    paymentCount: 1, // Increment would happen at DB level
+    totalAmountPaid: input.amount,
+    lastPaymentDate: new Date(),
+    lastPaymentStatus: input.status,
+  };
+
+  return {
+    newTier,
+    newStatus,
+    updatedEntitlements,
+    isGracePeriod,
+    isSuspended: false,
+  };
+}
+
+/** Billing history entry for audit trails. */
+export type BillingHistoryEntry = {
+  id: string;
+  subscriptionId: string;
+  businessId: string;
+  amount: number;
+  currency: string;
+  paymentMethod?: string;
+  transactionReference?: string;
+  status: "succeeded" | "failed" | "pending";
+  description: string;
+  createdAt: Date;
+};
+
+/** Record a billing history entry. */
+export function createBillingHistoryEntry(input: {
+  subscriptionId: string;
+  businessId: string;
+  amount: number;
+  currency?: string;
+  paymentMethod?: string;
+  transactionReference?: string;
+  description: string;
+}): BillingHistoryEntry {
+  const now = new Date();
+  const currency = input.currency ?? "KES";
+  return {
+    id: `billing_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+    subscriptionId: input.subscriptionId,
+    businessId: input.businessId,
+    amount: input.amount,
+    currency,
+    paymentMethod: input.paymentMethod,
+    transactionReference: input.transactionReference,
+    status: "succeeded",
+    description: input.description,
+    createdAt: now,
+  };
 }
 

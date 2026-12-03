@@ -113,7 +113,7 @@ export default function CryptoDepositPage() {
         setLoading(false);
       }
     },
-    [depositWallet, symbol]
+    [debouncedAmount, depositWallet, symbol]
   );
 
   const handleCopy = useCallback(() => {
@@ -121,7 +121,7 @@ export default function CryptoDepositPage() {
     navigator.clipboard.writeText(depositWallet).catch(() => {});
     setCopied(true);
     copyTimeout.current = setTimeout(() => setCopied(false), 1500);
-  }, [feeWallet, depositWallet]);
+  }, [depositWallet]);
 
   const showSkeleton = loading && !done;
 

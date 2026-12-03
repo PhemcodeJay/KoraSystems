@@ -169,6 +169,8 @@ export const api = {
   saleVoid: { method: "DELETE", path: "/api/sales/:id" },
   /** Customer checkout. Customer-scoped: see /api/checkout. */
   sale: { method: "POST", path: "/api/checkout" },
+  /** Point-of-sale sale recording: SME-scoped, transactional, decrements stock and posts to the ledger. */
+  posSale: { method: "POST", path: "/api/sales" },
   customers: { method: "GET", path: "/api/customers" },
   suppliers: { method: "GET", path: "/api/suppliers" },
   orders: { method: "GET", path: "/api/orders" },
@@ -199,6 +201,7 @@ export const api = {
   ledgerBalance: { method: "GET", path: "/api/ledger/balance" },
   salesPilotInsights: { method: "GET", path: "/api/sales-pilot/insights" },
   salesForecast: { method: "GET", path: "/api/sales-pilot/forecast" },
+  salesPilotRevenue: { method: "GET", path: "/api/sales-pilot/revenue" },
   onboardingStep: { method: "POST", path: "/api/onboarding/step" },
   onboardingComplete: { method: "POST", path: "/api/onboarding/complete" },
   onboardingStatus: { method: "GET", path: "/api/onboarding/status" },

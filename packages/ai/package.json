@@ -11,7 +11,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node __tests__/sales-agent.test.mjs"
+    "test": "tsx __tests__/sales-agent.test.ts"
   },
   "devDependencies": {
     "@types/node": "^20",

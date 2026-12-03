@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -9,13 +10,77 @@ import { NextResponse } from "next/server";
  * signed-in user with the wrong role gets a redirect/403 there rather than a
  * silent bounce here.
  *
+ * Also assigns every request a correlation ID (`X-Request-ID`) so support and
+ * logs can trace a request end to end, and rate-limits login POSTs to slow
+ * brute-force / credential-stuffing attacks.
+ *
  * Public: the landing page (/), sign-in (/login), registration (/register),
  * their API routes, and the PWA/metadata files. Everything else needs a
  * session cookie; without one the visitor is sent to /login with `next` set
  * so sign-in can bounce them back.
  */
+
+// Login rate limit: LOGIN_MAX_ATTEMPTS per LOGIN_WINDOW_MS per IP.
+// Single-process memory only — behind a load balancer this must be backed by
+// a shared store (Redis) so the limit is enforced across instances.
+const LOGIN_WINDOW_MS = 60 * 1000;
+const LOGIN_MAX_ATTEMPTS = 5;
+const loginAttempts = new Map<string, { count: number; first: number }>();
+
+function pruneLoginAttempts() {
+  const now = Date.now();
+  for (const [key, value] of loginAttempts.entries()) {
+    if (now - value.first > LOGIN_WINDOW_MS) loginAttempts.delete(key);
+  }
+}
+setInterval(pruneLoginAttempts, LOGIN_WINDOW_MS);
+
+function loginRateKey(request: NextRequest): string | null {
+  if (
+    request.nextUrl.pathname !== "/api/auth/login" ||
+    request.method !== "POST"
+  ) {
+    return null;
+  }
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    "unknown";
+  return `login:${ip}`;
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Correlation ID: echo the client's or mint one, stamped on the request and
+  // every response so a request can be traced through logs and support.
+  const correlationId =
+    request.headers.get("x-request-id") ?? randomUUID();
+  request.headers.set("x-request-id", correlationId);
+
+  // Rate-limit login POSTs.
+  const key = loginRateKey(request);
+  if (key) {
+    const now = Date.now();
+    let entry = loginAttempts.get(key);
+    if (!entry || now - entry.first > LOGIN_WINDOW_MS) {
+      entry = { count: 1, first: now };
+      loginAttempts.set(key, entry);
+    } else {
+      entry.count += 1;
+      if (entry.count > LOGIN_MAX_ATTEMPTS) {
+        const response = NextResponse.json(
+          { error: "Too many login attempts. Try again later." },
+          { status: 429 },
+        );
+        response.headers.set("x-request-id", correlationId);
+        response.headers.set(
+          "retry-after",
+          String(Math.ceil(LOGIN_WINDOW_MS / 1000)),
+        );
+        return response;
+      }
+    }
+  }
 
   // Public: landing, sign-in, registration and their API.
   if (
@@ -31,7 +96,9 @@ export function middleware(request: NextRequest) {
     // payment result forever while no pending transaction ever settles.
     pathname === "/api/mpesa/callback"
   ) {
-    return NextResponse.next();
+    const response = NextResponse.next();
+    response.headers.set("x-request-id", correlationId);
+    return response;
   }
 
   const token = request.cookies.get("kora_session")?.value;
@@ -40,10 +107,14 @@ export function middleware(request: NextRequest) {
     url.pathname = "/login";
     url.search = "";
     if (pathname !== "/") url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+    const response = NextResponse.redirect(url);
+    response.headers.set("x-request-id", correlationId);
+    return response;
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  response.headers.set("x-request-id", correlationId);
+  return response;
 }
 
 export const config = {

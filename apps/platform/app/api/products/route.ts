@@ -103,19 +103,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const clash = await prisma.product.findUnique({ where: { sku } });
-  if (clash) {
-    return NextResponse.json(
-      { error: "That SKU is already in use." },
-      { status: 409 },
-    );
-  }
-
-  const costPrice = body?.costPrice === undefined ? null : Number(body.costPrice);
-  const threshold = Number(body?.lowStockThreshold ?? 10);
-
-  // An admin creates on behalf of a named business; without one, refuse rather
-  // than let Prisma fail on an empty foreign key.
+  // Resolve the owning business before validating, because `sku` is unique
+  // per business (`@@unique([smeId, sku])`), not platform-wide.
   let smeId = scope.smeId;
   if (scope.isAdmin) {
     smeId = typeof (body as { smeId?: unknown })?.smeId === "string"
@@ -128,6 +117,17 @@ export async function POST(request: Request) {
       );
     }
   }
+
+  const clash = await prisma.product.findFirst({ where: { smeId, sku } });
+  if (clash) {
+    return NextResponse.json(
+      { error: "That SKU is already in use by this business." },
+      { status: 409 },
+    );
+  }
+
+  const costPrice = body?.costPrice === undefined ? null : Number(body.costPrice);
+  const threshold = Number(body?.lowStockThreshold ?? 10);
 
   // SaaS product cap: enforced best-effort so pre-migration DBs keep working.
   // When the tenant tables exist, a tenant at its cap gets a 402 naming the
